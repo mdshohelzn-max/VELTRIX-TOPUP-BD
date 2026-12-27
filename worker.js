@@ -460,7 +460,7 @@ async function startPayment(request, env) {
   const ref = crypto.randomUUID(), origin = new URL(request.url).origin;
   const deal = await priceWith(env, b.coupon, Number(pk.price));
   if (deal.error) return json(400, { error: deal.error });
-  await env.KV.put('pay:' + ref, JSON.stringify({ product: p.key, name: pk.name.slice(0, 60) + (deal.code ? ' [' + deal.code + ']' : ''), price: deal.price, coupon: deal.code, uid }), { expirationTtl: 7 * 86400 });
+  await env.KV.put('pay:' + ref, JSON.stringify({ product: p.key, name: pk.name.slice(0, 60) + (deal.code ? ' [' + deal.code + ']' : ''), price: deal.price, coupon: deal.code, uid, owner: (await firebaseUser(request)).sub }), { expirationTtl: 7 * 86400 });
   const r = await dxa(env, 'create', { cus_name: 'UID ' + uid, cus_email: 'uid' + uid + '@example.com', amount: String(deal.price),
     success_url: origin + '/pay/return/' + ref, cancel_url: origin + '/', metadata: { ref } });
   if (!r.status || !/^https:\/\//.test(r.payment_url)) return json(502, { error: r.message || 'পেমেন্ট শুরু করা যায়নি' });
@@ -483,7 +483,7 @@ async function payReturn(request, env, ref) {
   const verified = !!meta && meta.ref === ref && Number(v.amount) >= Number(order.price);
   if (meta && meta.ref && meta.ref !== ref) return note('পেমেন্ট মিলছে না', 'সাপোর্টে যোগাযোগ করুন। Transaction ID: ' + trx);
   const at = Date.now(), no = 'V' + String(at).slice(-8), id = 'order:' + (1e14 - at) + '-' + crypto.randomUUID().slice(0, 8);
-  await env.KV.put(id, '', { metadata: { no, at, product: order.product, name: order.name, price: order.price, uid: order.uid, method: verified ? 'DxaPay PAID ✅' : 'DxaPay CHECK ⚠️', phone: 'UID ' + order.uid, trx, status: 'pending' } });
+  await env.KV.put(id, '', { metadata: { no, at, product: order.product, name: order.name, price: order.price, uid: order.uid, owner: order.owner, method: verified ? 'DxaPay PAID ✅' : 'DxaPay CHECK ⚠️', phone: 'UID ' + order.uid, trx, status: 'pending' } });
   await env.KV.put(used, id);
   await env.KV.delete('pay:' + ref);
   await useCoupon(env, order.coupon);
@@ -594,6 +594,17 @@ async function adminWallet(request, env) {
   return json(200, { list: list.results });
 }
 
+// The signed-in customer's own orders
+async function myOrders(request, env) {
+  const user = await firebaseUser(request);
+  if (!user) return json(401, { error: 'আগে লগইন করুন' });
+  const list = await env.KV.list({ prefix: 'order:', limit: 1000 });
+  const time = (t) => new Date(t + 6 * 36e5).toISOString().slice(0, 19).replace('T', ' ');
+  const orders = list.keys.map((k) => k.metadata).filter((o) => o && o.owner === user.sub)
+    .map((o) => ({ id: o.no, status: o.status[0].toUpperCase() + o.status.slice(1), date: time(o.at), updated: time(o.updated || o.at), package: o.name, price: o.price, playerId: o.uid }));
+  return json(200, { orders });
+}
+
 async function createOrder(request, env) {
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   if (env.LOGIN_LIMIT && !(await env.LOGIN_LIMIT.limit({ key: 'order:' + ip })).success) return json(429, { error: '১ মিনিট পরে আবার চেষ্টা করুন' });
@@ -624,8 +635,8 @@ async function createOrder(request, env) {
     const spent = await db.prepare("INSERT INTO wallet SELECT ?2, ?1, ?3, ?4, 'order', '', '', 'approved', ?5 WHERE " + BALANCE + ' >= ?6')
       .bind(user.sub, id, user.email || '', -Number(deal.price), at, Number(deal.price)).run();
     if (!spent.meta.changes) return json(400, { error: 'ওয়ালেটে যথেষ্ট টাকা নেই' });
-    owner = user.sub;
   }
+  owner = (await firebaseUser(request)).sub;
   await env.KV.put(id, '', { metadata: { no, at, product: p.key, name: pk.name.slice(0, 60) + (deal.code ? ' [' + deal.code + ']' : ''), price: deal.price, uid, method: b.method, phone: wallet ? '' : phone, trx: wallet ? '' : trx, owner, status: 'pending' } });
   if (!wallet) await env.KV.put(used, id);
   await useCoupon(env, deal.code);
@@ -706,6 +717,7 @@ async function handleApi(request, env, pathname) {
   try {
     if (request.method === 'POST' && pathname === '/api/order') return await createOrder(request, env);
     if (pathname === '/api/wallet') return await walletApi(request, env);
+    if (pathname === '/api/my-orders') return await myOrders(request, env);
     if (request.method === 'POST' && pathname === '/api/coupon') return await checkCoupon(request, env);
 
     if (request.method === 'POST' && pathname === '/api/admin/login') {
@@ -749,7 +761,7 @@ async function handleApi(request, env, pathname) {
         const db = await walletDb(env);
         await db.prepare("INSERT OR IGNORE INTO wallet VALUES (?1,?2,'',?3,'refund','','','approved',?4)").bind('refund:' + b.id, o.owner, Number(o.price), Date.now()).run();
       }
-      await env.KV.put(b.id, '', { metadata: { ...found.metadata, status: b.status } });
+      await env.KV.put(b.id, '', { metadata: { ...found.metadata, status: b.status, updated: Date.now() } });
       await logAction(env, 'Order ' + found.metadata.no + ' ' + (b.status === 'completed' ? 'approved' : 'rejected'));
       return json(200, { ok: true });
     }

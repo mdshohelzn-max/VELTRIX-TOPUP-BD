@@ -3480,7 +3480,18 @@ window.onAddMoney=async({amount})=>{
     }catch(err){q('#wGo').disabled=false;alert(err.message)}
   };
 };
-onAuthStateChanged(auth,u=>{balance=0;show(u);if(u)window.onRefreshBalance();});
+const loadOrders=async()=>{
+  const u=auth.currentUser;
+  if(!u)return window.renderOrders([]);
+  try{
+    const r=await fetch('/api/my-orders',{headers:{Authorization:'Bearer '+await u.getIdToken()}});
+    if(r.ok)window.renderOrders((await r.json()).orders);
+  }catch(e){}
+};
+const ordersOpen=()=>!$('orView').hidden&&!document.hidden;
+new MutationObserver(()=>{if(ordersOpen())loadOrders()}).observe($('orView'),{attributes:true,attributeFilter:['hidden']});
+setInterval(()=>{if(ordersOpen()){loadOrders();if(auth.currentUser)window.onRefreshBalance()}},30000);
+onAuthStateChanged(auth,u=>{balance=0;show(u);if(u)window.onRefreshBalance();loadOrders();});
 </script>
 </body>
 </html>
