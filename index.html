@@ -3413,12 +3413,74 @@ document.addEventListener('click',e=>{
 const show=u=>{
   window.vxToken=u?()=>u.getIdToken():null;
   const name=u?(u.displayName||u.email.split('@')[0]):'';
-  window.setProfile({loggedIn:!!u,name,email:u?u.email:'',avatar:u?u.photoURL:'',verified:!!(u&&u.emailVerified)});
+  window.setProfile({balance:u?balance:0,loggedIn:!!u,name,email:u?u.email:'',avatar:u?u.photoURL:'',verified:!!(u&&u.emailVerified)});
   $('accName').textContent='Hi, '+(name||'Guest');
   $('accMail').textContent=u?u.email:'লগইন করে অর্ডার করুন';
   $('accLo').querySelector('span').textContent=u?'Logout':'Login';
 };
-onAuthStateChanged(auth,show);
+let balance=0,numbers={},methods={};
+const wallet=async body=>{
+  const u=auth.currentUser;if(!u)return;
+  const r=await fetch('/api/wallet',{method:body?'POST':'GET',headers:{Authorization:'Bearer '+await u.getIdToken()},body:body&&JSON.stringify(body)});
+  const j=await r.json();
+  if(!r.ok)throw new Error(j.error);
+  balance=j.balance;numbers=j.numbers;methods=j.methods||{};show(u);
+  return j;
+};
+window.onRefreshBalance=()=>wallet().catch(e=>toast(e.message));
+window.vxBalance=async()=>{const j=await wallet();if(!j){location.hash='login';throw new Error('login')}return j.balance};
+window.onAddMoney=async({amount})=>{
+  try{await wallet()}catch(e){return toast(e.message)}
+  const keys=Object.keys(numbers);
+  if(!keys.length)return toast('পেমেন্ট নম্বর এখনও সেট করা হয়নি');
+  const box=document.createElement('div');
+  box.style.cssText='position:fixed;inset:0;z-index:9999;background:#f0f4fc;color:#0f172a;overflow:auto;padding:14px';
+  const card='background:#fff;border-radius:16px;padding:14px;box-shadow:0 4px 16px #1e3a8a14';
+  const inp='style="padding:13px;border-radius:12px;border:1px solid #cbd5e1;font-size:16px;width:100%;box-sizing:border-box"';
+  box.innerHTML=`<form style="max-width:420px;margin:auto;display:grid;gap:12px">
+    <div style="${card};display:flex;justify-content:space-between;align-items:center"><b>Add Money</b><button type="button" id="wX" style="border:1px solid #cbd5e1;background:#fff;border-radius:10px;padding:8px 13px">✕</button></div>
+    <div style="${card};text-align:center;font-size:28px;font-weight:800;color:#1d4ed8">৳${Number(amount)}</div>
+    <div id="wTabs" style="display:flex;gap:8px"></div>
+    <div id="wPay" style="border-radius:16px;padding:14px;color:#fff;line-height:2">
+      <div style="display:flex;justify-content:space-between;align-items:center;background:#ffffff26;border-radius:12px;padding:8px 12px"><b id="wNum" style="font-size:19px"></b><button type="button" id="wCopy" style="border:0;background:#fff;border-radius:9px;padding:7px 14px">Copy</button></div>
+      <div id="wSteps"></div></div>
+    <div style="${card};display:grid;gap:10px">
+      <input name="phone" inputmode="numeric" placeholder="যে নম্বর থেকে টাকা পাঠিয়েছেন" required ${inp}>
+      <input name="trx" placeholder="Transaction ID" required ${inp}>
+      <button id="wGo" style="padding:14px;border:0;border-radius:12px;color:#fff;font-weight:700">জমা দিন</button>
+      <small style="text-align:center;color:#64748b">টাকা যাচাই করার পর ব্যালেন্স যোগ হবে</small></div></form>`;
+  document.body.appendChild(box);
+  const f=box.querySelector('form'),q=id=>box.querySelector(id);
+  let method=keys[0];
+  const pick=k=>{
+    method=k;
+    const m=methods[k]||{name:k,color:'#1d4ed8',dial:''};
+    q('#wPay').style.background=q('#wGo').style.background=m.color;
+    q('#wNum').textContent=numbers[k];
+    q('#wSteps').textContent='';
+    for(const t of [(m.dial?m.dial+' ডায়াল করুন বা ':'')+m.name+' অ্যাপ খুলুন','Send Money বেছে নিন','উপরের নম্বরে ৳'+amount+' পাঠান','নিচে আপনার নম্বর ও Transaction ID দিন']){
+      const d=document.createElement('div');d.textContent=(q('#wSteps').children.length+1)+'. '+t;q('#wSteps').appendChild(d);
+    }
+    for(const b of q('#wTabs').children){const on=b.dataset.k===k;b.style.borderColor=on?m.color:'#cbd5e1';b.style.color=on?m.color:'#0f172a';}
+  };
+  for(const k of keys){
+    const b=document.createElement('button');b.type='button';b.dataset.k=k;b.textContent=(methods[k]||{}).name||k;
+    b.style.cssText='flex:1;padding:13px;border:2px solid #cbd5e1;border-radius:12px;background:#fff;font-weight:700';
+    b.onclick=()=>pick(k);q('#wTabs').appendChild(b);
+  }
+  pick(method);
+  q('#wCopy').onclick=()=>navigator.clipboard.writeText(numbers[method]).then(()=>{q('#wCopy').textContent='Copied'});
+  q('#wX').onclick=()=>box.remove();
+  f.onsubmit=async e=>{
+    e.preventDefault();
+    q('#wGo').disabled=true;
+    try{
+      await wallet({amount,method,phone:f.elements.phone.value,trx:f.elements.trx.value});
+      box.remove();toast('জমা হয়েছে। যাচাইয়ের পর ব্যালেন্স যোগ হবে');
+    }catch(err){q('#wGo').disabled=false;alert(err.message)}
+  };
+};
+onAuthStateChanged(auth,u=>{balance=0;show(u);if(u)window.onRefreshBalance();});
 </script>
 </body>
 </html>

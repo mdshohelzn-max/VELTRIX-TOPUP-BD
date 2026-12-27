@@ -6,6 +6,7 @@ import ACCOUNT from './account.js';
 import DASH from './dashboard.html';
 import ORDERS from './orders.html';
 import CHECKOUT from './checkout.html';
+import PAYMENTS from './payment.js';
 import i0 from './add-money.jpg';
 import i1 from './banner-1.jpg';
 import i2 from './banner-2.jpg';
@@ -533,31 +534,100 @@ async function saveCoupon(request, env) {
   return json(200, { coupons: list });
 }
 
+// ---- Wallet (D1). Balance = sum of approved rows; spending is a negative row. ----
+let walletReady = false;
+async function walletDb(env) {
+  if (!walletReady) {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS wallet (id TEXT PRIMARY KEY, user TEXT, email TEXT, amount INTEGER, method TEXT, phone TEXT, trx TEXT, status TEXT, at INTEGER)').run();
+    walletReady = true;
+  }
+  return env.DB;
+}
+const BALANCE = "(SELECT COALESCE(SUM(amount),0) FROM wallet WHERE user = ?1 AND status = 'approved')";
+
+// payment.js decides which methods exist; a number written there beats the dashboard one
+const METHODS = Object.keys(PAYMENTS);
+async function getPay(env) {
+  const saved = (await env.KV.get('pay', 'json')) || {}, pay = {};
+  for (const m of METHODS) {
+    const v = PAYMENTS[m].number || saved[m];
+    if (v && PAYMENTS[m].on !== false) pay[m] = v;
+  }
+  return pay;
+}
+
+async function walletApi(request, env) {
+  const user = await firebaseUser(request);
+  if (!user) return json(401, { error: 'আগে লগইন করুন' });
+  const db = await walletDb(env), pay = await getPay(env);
+  if (request.method === 'POST') {
+    if (env.LOGIN_LIMIT && !(await env.LOGIN_LIMIT.limit({ key: 'wallet:' + user.sub })).success) return json(429, { error: '১ মিনিট পরে আবার চেষ্টা করুন' });
+    const b = await readJson(request, 2048);
+    const amount = Number(b.amount), phone = String(b.phone || '').trim(), trx = String(b.trx || '').trim().toUpperCase();
+    if (!METHODS.includes(b.method) || !pay[b.method]) return json(400, { error: 'এই পেমেন্ট এখন বন্ধ' });
+    if (!Number.isInteger(amount) || amount < 10 || amount > 50000) return json(400, { error: 'টাকার পরিমাণ ঠিক নেই' });
+    if (!/^01[3-9]\d{8}$/.test(phone)) return json(400, { error: 'মোবাইল নম্বর ঠিক নেই' });
+    if (!/^[A-Z0-9]{6,20}$/.test(trx)) return json(400, { error: 'Transaction ID ঠিক নেই' });
+    const used = 'trx:' + b.method + ':' + trx;
+    if (await env.KV.get(used)) return json(400, { error: 'এই Transaction ID আগে ব্যবহার হয়েছে' });
+    const id = 'add:' + b.method + ':' + trx;
+    await db.prepare("INSERT OR REPLACE INTO wallet VALUES (?1,?2,?3,?4,?5,?6,?7,'pending',?8)").bind(id, user.sub, user.email || '', amount, b.method, phone, trx, Date.now()).run();
+    await env.KV.put(used, id);
+  }
+  const row = await db.prepare('SELECT ' + BALANCE + ' AS balance').bind(user.sub).first();
+  const numbers = {};
+  for (const k of METHODS) if (pay[k]) numbers[k] = pay[k];
+  return json(200, { balance: row.balance, numbers, methods: PAYMENTS });
+}
+
+async function adminWallet(request, env) {
+  const db = await walletDb(env);
+  if (request.method === 'POST') {
+    const b = await readJson(request, 1024);
+    if (!['approved', 'rejected'].includes(b.status)) return json(400, { error: 'ভুল অনুরোধ' });
+    const row = await db.prepare("UPDATE wallet SET status = ?1 WHERE id = ?2 AND status = 'pending' RETURNING *").bind(b.status, String(b.id)).first();
+    if (!row) return json(400, { error: 'অনুরোধটি পাওয়া যায়নি' });
+    if (b.status === 'rejected') await env.KV.delete('trx:' + row.method + ':' + row.trx);
+    await logAction(env, 'Wallet ৳' + row.amount + ' ' + b.status + ' (' + row.email + ')');
+  }
+  const list = await db.prepare("SELECT * FROM wallet WHERE id LIKE 'add:%' ORDER BY status = 'pending' DESC, at DESC LIMIT 100").all();
+  return json(200, { list: list.results });
+}
+
 async function createOrder(request, env) {
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   if (env.LOGIN_LIMIT && !(await env.LOGIN_LIMIT.limit({ key: 'order:' + ip })).success) return json(429, { error: '১ মিনিট পরে আবার চেষ্টা করুন' });
   const b = await readJson(request, 4096);
-  const pay = (await env.KV.get('pay', 'json')) || {};
+  const pay = await getPay(env);
   const cat = (await getCats(env)).find((c) => 'cat-' + c.id === b.view);
   const p = cat ? { key: cat.name, packages: cat.packages } : currentView().products.find((x) => PRODUCTS.some((d) => d.key === x.key && d.view === b.view));
   const pk = p && p.packages.find((x) => x.name === b.name);
   const uid = String(b.uid || '').trim(), phone = String(b.phone || '').trim(), trx = String(b.trx || '').trim().toUpperCase();
   if (!pk) return json(400, { error: 'প্যাকেজ পাওয়া যায়নি' });
-  if (!['bkash', 'nagad', 'rocket', 'upay'].includes(b.method) || !pay[b.method]) return json(400, { error: 'এই পেমেন্ট এখন বন্ধ' });
+  const wallet = b.method === 'wallet';
+  if (!wallet && (!METHODS.includes(b.method) || !pay[b.method])) return json(400, { error: 'এই পেমেন্ট এখন বন্ধ' });
   if (!/^\d{5,15}$/.test(uid)) return json(400, { error: 'UID ঠিক নেই' });
-  if (!/^01[3-9]\d{8}$/.test(phone)) return json(400, { error: 'মোবাইল নম্বর ঠিক নেই' });
-  if (!/^[A-Z0-9]{6,20}$/.test(trx)) return json(400, { error: 'Transaction ID ঠিক নেই' });
+  if (!wallet && !/^01[3-9]\d{8}$/.test(phone)) return json(400, { error: 'মোবাইল নম্বর ঠিক নেই' });
+  if (!wallet && !/^[A-Z0-9]{6,20}$/.test(trx)) return json(400, { error: 'Transaction ID ঠিক নেই' });
   const shop = await getSettings(env);
   if (shop.maintenance) return json(503, { error: 'সাইট রক্ষণাবেক্ষণে আছে' });
   if (shop.blocked.includes(phone)) return json(403, { error: 'এই নম্বর থেকে অর্ডার বন্ধ আছে। সাপোর্টে যোগাযোগ করুন।' });
   const used = 'trx:' + b.method + ':' + trx;
-  if (await env.KV.get(used)) return json(400, { error: 'এই Transaction ID আগে ব্যবহার হয়েছে' });
+  if (!wallet && await env.KV.get(used)) return json(400, { error: 'এই Transaction ID আগে ব্যবহার হয়েছে' });
   const deal = await priceWith(env, b.coupon, Number(pk.price));
   if (deal.error) return json(400, { error: deal.error });
   const at = Date.now(), no = 'V' + String(at).slice(-8);
   const id = 'order:' + (1e14 - at) + '-' + crypto.randomUUID().slice(0, 8);
-  await env.KV.put(id, '', { metadata: { no, at, product: p.key, name: pk.name.slice(0, 60) + (deal.code ? ' [' + deal.code + ']' : ''), price: deal.price, uid, method: b.method, phone, trx, status: 'pending' } });
-  await env.KV.put(used, id);
+  let owner;
+  if (wallet) {
+    const user = await firebaseUser(request), db = await walletDb(env);
+    const spent = await db.prepare("INSERT INTO wallet SELECT ?2, ?1, ?3, ?4, 'order', '', '', 'approved', ?5 WHERE " + BALANCE + ' >= ?6')
+      .bind(user.sub, id, user.email || '', -Number(deal.price), at, Number(deal.price)).run();
+    if (!spent.meta.changes) return json(400, { error: 'ওয়ালেটে যথেষ্ট টাকা নেই' });
+    owner = user.sub;
+  }
+  await env.KV.put(id, '', { metadata: { no, at, product: p.key, name: pk.name.slice(0, 60) + (deal.code ? ' [' + deal.code + ']' : ''), price: deal.price, uid, method: b.method, phone: wallet ? '' : phone, trx: wallet ? '' : trx, owner, status: 'pending' } });
+  if (!wallet) await env.KV.put(used, id);
   await useCoupon(env, deal.code);
   return json(200, { no });
 }
@@ -635,6 +705,7 @@ async function firebaseUser(request) {
 async function handleApi(request, env, pathname) {
   try {
     if (request.method === 'POST' && pathname === '/api/order') return await createOrder(request, env);
+    if (pathname === '/api/wallet') return await walletApi(request, env);
     if (request.method === 'POST' && pathname === '/api/coupon') return await checkCoupon(request, env);
 
     if (request.method === 'POST' && pathname === '/api/admin/login') {
@@ -649,6 +720,7 @@ async function handleApi(request, env, pathname) {
     if (!pathname.startsWith('/api/admin/')) return json(404, { error: 'Not found' });
     if (!(await isAuthed(request, env))) return json(401, { error: 'লগইন করুন' });
 
+    if (pathname === '/api/admin/wallet') return await adminWallet(request, env);
     if (pathname === '/api/admin/stats') {
       const days = new URL(request.url).searchParams.get('days') === '30' ? 30 : 7;
       return json(200, await stats(env, days));
@@ -671,6 +743,12 @@ async function handleApi(request, env, pathname) {
       const b = await readJson(request, 1024);
       const found = String(b.id).startsWith('order:') ? await env.KV.getWithMetadata(b.id) : null;
       if (!found || !found.metadata || !['completed', 'cancelled'].includes(b.status)) return json(400, { error: 'অর্ডার পাওয়া যায়নি' });
+      const o = found.metadata;
+      if (o.method === 'wallet' && o.status === 'cancelled') return json(400, { error: 'টাকা ফেরত দেওয়া অর্ডার আর বদলানো যাবে না' });
+      if (o.method === 'wallet' && b.status === 'cancelled') {
+        const db = await walletDb(env);
+        await db.prepare("INSERT OR IGNORE INTO wallet VALUES (?1,?2,'',?3,'refund','','','approved',?4)").bind('refund:' + b.id, o.owner, Number(o.price), Date.now()).run();
+      }
       await env.KV.put(b.id, '', { metadata: { ...found.metadata, status: b.status } });
       await logAction(env, 'Order ' + found.metadata.no + ' ' + (b.status === 'completed' ? 'approved' : 'rejected'));
       return json(200, { ok: true });
@@ -894,9 +972,9 @@ export default {
       const at = page.indexOf('</main>', page.indexOf('id="homeView"'));
       page = page.slice(0, at) + catsHtml(cats) + page.slice(at);
     }
-    const pay = (await env.KV.get('pay', 'json')) || {};
+    const pay = await getPay(env);
     if (gatewayOn(env)) pay.gateway = 1;
-    if (Object.values(pay).some(Boolean)) page = page.replace(/<\/body>(?![\s\S]*<\/body>)/, () => '<script>window.__PAY=' + JSON.stringify(pay) + '</script>' + CHECKOUT + '</body>');
+    if (Object.values(pay).some(Boolean)) page = page.replace(/<\/body>(?![\s\S]*<\/body>)/, () => '<script>window.__PAY=' + JSON.stringify(pay) + ';window.__METHODS=' + JSON.stringify(PAYMENTS) + '</script>' + CHECKOUT + '</body>');
     return new Response(page, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' } });
   }
 };

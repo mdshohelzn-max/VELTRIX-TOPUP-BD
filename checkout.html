@@ -34,9 +34,9 @@ main .pv-box .btn.login,main .pv-box .hint.warnx{display:none!important}
 <script>
 (function(){
 var P=window.__PAY,$=function(i){return document.getElementById(i)},sel=null,box=$('vx'),f=box.querySelector('form'),bar=$('vx-bar');
-[['bkash','bKash'],['nagad','Nagad'],['rocket','Rocket'],['upay','Upay']].forEach(function(m){if(P[m[0]])f.method.add(new Option(m[1],m[0]))});
+var M=window.__METHODS;Object.keys(M).forEach(function(k){if(P[k])f.method.add(new Option(M[k].name,k))});
 var manual=f.method.options.length>0;
-var LOOK={bkash:['#e2136e','*247#'],nagad:['#e8590c','*167#'],rocket:['#8c3494','*322#'],upay:['#0b5cab','*268#']};
+var LOOK={wallet:['#1d4ed8','']};Object.keys(M).forEach(function(k){LOOK[k]=[M[k].color,M[k].dial]});
 Array.prototype.forEach.call(f.method.options,function(o){var b=document.createElement('button');b.type='button';b.textContent=o.text;b.dataset.m=o.value;b.onclick=function(){f.method.value=o.value;info()};$('vx-tabs').appendChild(b)});
 $('vx-m').hidden=!manual;
 $('vx-copy').onclick=function(){var b=this;navigator.clipboard.writeText(P[f.method.value]).then(function(){b.textContent='Copied ✓';setTimeout(function(){b.textContent='Copy'},1500)})};
@@ -50,8 +50,9 @@ function vxf(u,o){
 var typed=function(){return f.coupon.value.trim().toUpperCase()};
 f.coupon.oninput=function(){sel.price=sel.full;sel.code='';info()};
 $('vx-c').onclick=function(){fetch('/api/coupon',{method:'POST',body:JSON.stringify({view:sel.view,name:sel.name,code:typed()})}).then(function(r){return r.json()}).then(function(j){if(j.error)return alert(j.error);sel.price=j.price;sel.code=j.code;info();alert('কুপন যোগ হয়েছে। এখন দিতে হবে ৳'+j.price)}).catch(function(){alert('আবার চেষ্টা করুন')})};
-function info(){$('vx-a').textContent='৳'+sel.price;if(!manual)return;var m=f.method.value,name=f.method.options[f.method.selectedIndex].text;
- f.style.setProperty('--c',LOOK[m][0]);$('vx-d').textContent=LOOK[m][1];$('vx-app').textContent=name;$('vx-n').textContent=P[m];$('vx-p').textContent='৳'+sel.price;
+function info(){$('vx-a').textContent='৳'+sel.price;if(!manual)return;var m=f.method.value,name=f.method.options[f.method.selectedIndex].text,w=m==='wallet';
+ box.querySelector('.pay').hidden=w;['phone','trx'].forEach(function(n){f[n].hidden=w;f[n].required=!w});
+ f.style.setProperty('--c',LOOK[m][0]);$('vx-d').textContent=LOOK[m][1];$('vx-app').textContent=name;$('vx-n').textContent=P[m]||'';$('vx-p').textContent='৳'+sel.price;
  Array.prototype.forEach.call($('vx-tabs').children,function(b){b.className=b.dataset.m===m?'on':''})}
 document.addEventListener('click',function(e){var b=e.target.closest('.pk');if(!b)return;
  var m=b.closest('[data-view],main');sel={view:m.dataset.view||m.id,name:b.dataset.name,price:b.dataset.price,full:b.dataset.price,code:''};f.coupon.value='';
@@ -61,12 +62,27 @@ bar.onclick=function(){
  // the UID comes from the product page; the field shows only where a page has no UID box
  var page=document.querySelector('main#'+sel.view),i=page&&page.querySelector('input'),v=i?i.value.trim():'';
  if(i&&!/^\d{5,15}$/.test(v)){alert('আগে উপরে সঠিক গেম UID দিন');i.scrollIntoView({block:'center'});i.focus();return}
- f.uid.value=v;f.uid.hidden=!!i;bar.hidden=true;$('vx-t').textContent=sel.name;$('vx-s').textContent=i?'UID: '+v:'VELTRIX TOPUP BD';info();box.hidden=false};
+ f.uid.value=v;f.uid.hidden=!!i;
+ // Wallet Pay: enough balance places the order at once, otherwise show the payment numbers
+ var opt=page&&page.querySelector('.po.on');
+ if(opt&&opt.dataset.pay==='Wallet Pay'){walletPay(i);return}
+ openPay(i)};
+function openPay(i){bar.hidden=true;$('vx-t').textContent=sel.name;$('vx-s').textContent=i?'UID: '+f.uid.value:'VELTRIX TOPUP BD';info();box.hidden=false}
+function walletPay(i){
+ if(!window.vxBalance){alert('অর্ডার করতে আগে লগইন করুন');location.hash='login';return}
+ var item=sel,uid=f.uid.value;bar.disabled=true;
+ window.vxBalance().then(function(money){
+  if(money<Number(item.price)){alert('ওয়ালেটে ৳'+money+' আছে, লাগবে ৳'+item.price+'। bKash/Nagad দিয়ে পেমেন্ট করুন');openPay(i);return}
+  if(!confirm(item.name+'\nUID: '+uid+'\nওয়ালেট থেকে ৳'+item.price+' কাটা হবে। অর্ডার করবেন?'))return;
+  return vxf('/api/order',{method:'POST',body:JSON.stringify({view:item.view,name:item.name,uid:uid,method:'wallet'})})
+  .then(function(r){return r.json()}).then(function(j){if(j.error)return alert(j.error);alert('অর্ডার হয়ে গেছে। অর্ডার নম্বর: '+j.no);window.onRefreshBalance();bar.hidden=true});
+ }).catch(function(){alert('আবার চেষ্টা করুন। আগে My Orders দেখে নিন')}).finally(function(){bar.disabled=false});
+}
 f.method.onchange=info;$('vx-x').onclick=function(){box.hidden=true;bar.hidden=false};
 f.onsubmit=function(e){e.preventDefault();var b=f.querySelector('[type=submit]');b.disabled=true;
  if(typed()!==sel.code){alert('আগে Apply চাপুন');b.disabled=false;return}
  vxf('/api/order',{method:'POST',body:JSON.stringify({view:sel.view,name:sel.name,uid:f.uid.value,method:f.method.value,phone:f.phone.value,trx:f.trx.value,coupon:sel.code})})
- .then(function(r){return r.json()}).then(function(j){if(j.error)return alert(j.error);alert('অর্ডার জমা হয়েছে। অর্ডার নম্বর: '+j.no);f.reset();box.hidden=true;bar.hidden=true})
+ .then(function(r){return r.json()}).then(function(j){if(j.error)return alert(j.error);alert('অর্ডার জমা হয়েছে। অর্ডার নম্বর: '+j.no);if(window.onRefreshBalance)window.onRefreshBalance();f.reset();box.hidden=true;bar.hidden=true})
  .catch(function(){alert('জমা হয়নি, আবার চেষ্টা করুন')}).finally(function(){b.disabled=false})};
 })();
 </script>
