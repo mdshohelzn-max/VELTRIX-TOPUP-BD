@@ -837,6 +837,11 @@ export default {
     let pathname;
     try { pathname = decodeURIComponent(new URL(request.url).pathname); }
     catch (e) { return new Response('400 Bad Request', { status: 400 }); }
+    // Firebase Auth helper pages, served from our own domain
+    if (pathname.startsWith('/__/')) {
+      const u = new URL(request.url);
+      return fetch(new Request('https://swift-reef-417909.firebaseapp.com' + u.pathname + u.search, request));
+    }
     const name = pathname.slice(1);
 
     if (Object.hasOwn(ASSETS, name)) return image(ASSETS[name], name, 'public, max-age=3600');
