@@ -42,7 +42,11 @@ $('vx-m').hidden=!manual;
 $('vx-copy').onclick=function(){var b=this;navigator.clipboard.writeText(P[f.method.value]).then(function(){b.textContent='Copied ✓';setTimeout(function(){b.textContent='Copy'},1500)})};
 if(!manual)['method','phone','trx'].forEach(function(n){f[n].hidden=true;f[n].required=false});
 if(P.gateway){$('vx-i').hidden=false;$('vx-i').onclick=function(){var b=this;if(!f.uid.reportValidity())return;if(typed()!==sel.code)return alert('আগে Apply চাপুন');b.disabled=true;
- fetch('/api/pay/start',{method:'POST',body:JSON.stringify({view:sel.view,name:sel.name,uid:f.uid.value,coupon:sel.code})}).then(function(r){return r.json()}).then(function(j){if(j.url)location.href=j.url;else{alert(j.error);b.disabled=false}}).catch(function(){alert('আবার চেষ্টা করুন');b.disabled=false})}}
+ vxf('/api/pay/start',{method:'POST',body:JSON.stringify({view:sel.view,name:sel.name,uid:f.uid.value,coupon:sel.code})}).then(function(r){return r.json()}).then(function(j){if(j.url)location.href=j.url;else{alert(j.error);b.disabled=false}}).catch(function(){alert('আবার চেষ্টা করুন');b.disabled=false})}}
+function vxf(u,o){
+ if(!window.vxToken){return Promise.resolve({json:function(){$('vx').hidden=true;location.hash='login';return{error:'অর্ডার করতে আগে লগইন করুন'}}})}
+ return window.vxToken().then(function(t){o.headers={Authorization:'Bearer '+t};return fetch(u,o)});
+}
 var typed=function(){return f.coupon.value.trim().toUpperCase()};
 f.coupon.oninput=function(){sel.price=sel.full;sel.code='';info()};
 $('vx-c').onclick=function(){fetch('/api/coupon',{method:'POST',body:JSON.stringify({view:sel.view,name:sel.name,code:typed()})}).then(function(r){return r.json()}).then(function(j){if(j.error)return alert(j.error);sel.price=j.price;sel.code=j.code;info();alert('কুপন যোগ হয়েছে। এখন দিতে হবে ৳'+j.price)}).catch(function(){alert('আবার চেষ্টা করুন')})};
@@ -61,7 +65,7 @@ bar.onclick=function(){
 f.method.onchange=info;$('vx-x').onclick=function(){box.hidden=true;bar.hidden=false};
 f.onsubmit=function(e){e.preventDefault();var b=f.querySelector('[type=submit]');b.disabled=true;
  if(typed()!==sel.code){alert('আগে Apply চাপুন');b.disabled=false;return}
- fetch('/api/order',{method:'POST',body:JSON.stringify({view:sel.view,name:sel.name,uid:f.uid.value,method:f.method.value,phone:f.phone.value,trx:f.trx.value,coupon:sel.code})})
+ vxf('/api/order',{method:'POST',body:JSON.stringify({view:sel.view,name:sel.name,uid:f.uid.value,method:f.method.value,phone:f.phone.value,trx:f.trx.value,coupon:sel.code})})
  .then(function(r){return r.json()}).then(function(j){if(j.error)return alert(j.error);alert('অর্ডার জমা হয়েছে। অর্ডার নম্বর: '+j.no);f.reset();box.hidden=true;bar.hidden=true})
  .catch(function(){alert('জমা হয়নি, আবার চেষ্টা করুন')}).finally(function(){b.disabled=false})};
 })();

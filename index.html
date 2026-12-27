@@ -3411,6 +3411,7 @@ document.addEventListener('click',e=>{
   if(auth.currentUser&&e.target.closest('#accLo,#acLogout')){e.preventDefault();e.stopPropagation();signOut(auth);}
 },true);
 const show=u=>{
+  window.vxToken=u?()=>u.getIdToken():null;
   const name=u?(u.displayName||u.email.split('@')[0]):'';
   window.setProfile({loggedIn:!!u,name,email:u?u.email:'',avatar:u?u.photoURL:'',verified:!!(u&&u.emailVerified)});
   $('accName').textContent='Hi, '+(name||'Guest');

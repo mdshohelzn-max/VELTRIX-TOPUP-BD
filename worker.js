@@ -617,6 +617,21 @@ async function stats(env, days) {
   };
 }
 
+// Verify the Firebase ID token sent with an order
+async function firebaseUser(request) {
+  try {
+    const [h, p, sig] = (request.headers.get('Authorization') || '').replace('Bearer ', '').split('.');
+    const bytes = (x) => Uint8Array.from(atob(x.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const read = (x) => JSON.parse(new TextDecoder().decode(bytes(x)));
+    const head = read(h), user = read(p), now = Date.now() / 1000;
+    if (head.alg !== 'RS256' || user.aud !== 'swift-reef-417909' || user.iss !== 'https://securetoken.google.com/swift-reef-417909' || !user.sub || !(user.exp > now)) return null;
+    const res = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com', { cf: { cacheTtl: 3600 } });
+    const jwk = (await res.json()).keys.find((k) => k.kid === head.kid);
+    const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+    return (await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, bytes(sig), new TextEncoder().encode(h + '.' + p))) ? user : null;
+  } catch (e) { return null; }
+}
+
 async function handleApi(request, env, pathname) {
   try {
     if (request.method === 'POST' && pathname === '/api/order') return await createOrder(request, env);
@@ -860,6 +875,9 @@ export default {
       return new Response(ADMIN, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'no-referrer' } });
     }
     if (pathname === '/admin/orders') return Response.redirect(new URL('/dashboard#orders', request.url).href, 302);
+    if (request.method === 'POST' && (pathname === '/api/order' || pathname === '/api/pay/start') && !(await firebaseUser(request))) {
+      return json(401, { error: 'অর্ডার করতে আগে লগইন করুন' });
+    }
     await loadConfig(env);
     if (pathname.startsWith('/api/') && pathname !== '/api/pay/start') return handleApi(request, env, pathname);
     if (pathname === '/api/pay/start' && request.method === 'POST') {
