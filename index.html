@@ -3414,6 +3414,10 @@ const show=u=>{
   window.vxToken=u?()=>u.getIdToken():null;
   const name=u?(u.displayName||u.email.split('@')[0]):'';
   window.setProfile({balance:u?balance:0,loggedIn:!!u,name,email:u?u.email:'',avatar:u?u.photoURL:'',verified:!!(u&&u.emailVerified)});
+  if(u&&aids[u.uid]){
+    const tag=document.createElement('b');tag.textContent='AID: '+aids[u.uid];tag.style.display='block';
+    $('acMail').appendChild(tag);
+  }
   $('accName').textContent='Hi, '+(name||'Guest');
   $('accMail').textContent=u?u.email+(aids[u.uid]?' • AID: '+aids[u.uid]:''):'লগইন করে অর্ডার করুন';
   $('accLo').querySelector('span').textContent=u?'Logout':'Login';
