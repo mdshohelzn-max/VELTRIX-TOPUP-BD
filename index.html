@@ -3415,10 +3415,11 @@ const show=u=>{
   const name=u?(u.displayName||u.email.split('@')[0]):'';
   window.setProfile({balance:u?balance:0,loggedIn:!!u,name,email:u?u.email:'',avatar:u?u.photoURL:'',verified:!!(u&&u.emailVerified)});
   $('accName').textContent='Hi, '+(name||'Guest');
-  $('accMail').textContent=u?u.email:'লগইন করে অর্ডার করুন';
+  $('accMail').textContent=u?u.email+(aids[u.uid]?' • AID: '+aids[u.uid]:''):'লগইন করে অর্ডার করুন';
   $('accLo').querySelector('span').textContent=u?'Logout':'Login';
 };
 let balance=0,numbers={},methods={};
+const aids={};
 const wallet=async body=>{
   const u=auth.currentUser;if(!u)return;
   const r=await fetch('/api/wallet',{method:body?'POST':'GET',headers:{Authorization:'Bearer '+await u.getIdToken()},body:body&&JSON.stringify(body)});
@@ -3491,7 +3492,13 @@ const loadOrders=async()=>{
 const ordersOpen=()=>!$('orView').hidden&&!document.hidden;
 new MutationObserver(()=>{if(ordersOpen())loadOrders()}).observe($('orView'),{attributes:true,attributeFilter:['hidden']});
 setInterval(()=>{if(ordersOpen()){loadOrders();if(auth.currentUser)window.onRefreshBalance()}},30000);
-onAuthStateChanged(auth,u=>{balance=0;show(u);if(u)window.onRefreshBalance();loadOrders();});
+const loadAid=async u=>{
+  try{
+    const r=await fetch('/api/me',{method:'POST',headers:{Authorization:'Bearer '+await u.getIdToken()},body:JSON.stringify({name:u.displayName||''})});
+    if(r.ok){aids[u.uid]=(await r.json()).aid;if(auth.currentUser===u)show(u);}
+  }catch(e){}
+};
+onAuthStateChanged(auth,u=>{balance=0;show(u);if(u){window.onRefreshBalance().then(()=>loadAid(u));}loadOrders();});
 </script>
 </body>
 </html>

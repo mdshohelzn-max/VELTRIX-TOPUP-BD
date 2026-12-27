@@ -605,6 +605,48 @@ async function myOrders(request, env) {
   return json(200, { orders });
 }
 
+// ---- Accounts: every customer gets a unique 4-digit AID ----
+let accountsReady = false;
+async function accountsDb(env) {
+  if (!accountsReady) {
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS accounts (uid TEXT PRIMARY KEY, aid TEXT UNIQUE, name TEXT, email TEXT, provider TEXT, role TEXT, at INTEGER)').run();
+    accountsReady = true;
+  }
+  return env.DB;
+}
+
+async function me(request, env) {
+  const user = await firebaseUser(request);
+  if (!user) return json(401, { error: 'আগে লগইন করুন' });
+  const db = await accountsDb(env), b = await readJson(request, 512);
+  const name = String(user.name || (b && b.name) || '').slice(0, 60), email = user.email || '', provider = (user.firebase && user.firebase.sign_in_provider) || '';
+  const find = () => db.prepare('SELECT aid FROM accounts WHERE uid = ?1').bind(user.sub).first();
+  let row = await find();
+  for (let i = 0; !row && i < 30; i++) {
+    const aid = String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000));
+    await db.prepare("INSERT OR IGNORE INTO accounts VALUES (?1,?2,?3,?4,?5,'user',?6)").bind(user.sub, aid, name, email, provider, Date.now()).run();
+    row = await find();
+  }
+  if (!row) return json(503, { error: 'AID তৈরি করা যায়নি' });
+  await db.prepare("UPDATE accounts SET name = COALESCE(NULLIF(?2,''), name), email = ?3, provider = ?4 WHERE uid = ?1").bind(user.sub, name, email, provider).run();
+  return json(200, { aid: row.aid });
+}
+
+async function adminUsers(request, env) {
+  const db = await accountsDb(env);
+  if (request.method === 'POST') {
+    const b = await readJson(request, 1024), aid = String(b.aid || '').trim();
+    if (!/^\d{4}$/.test(aid)) return json(400, { error: 'AID ঠিক ৪ সংখ্যার হতে হবে' });
+    if (!['user', 'admin'].includes(b.role)) return json(400, { error: 'ভুল অনুরোধ' });
+    const taken = await db.prepare('SELECT uid FROM accounts WHERE aid = ?1 AND uid != ?2').bind(aid, String(b.uid)).first();
+    if (taken) return json(400, { error: 'এই AID অন্য একজনের আছে' });
+    const done = await db.prepare('UPDATE accounts SET aid = ?1, role = ?2 WHERE uid = ?3').bind(aid, b.role, String(b.uid)).run();
+    if (!done.meta.changes) return json(400, { error: 'অ্যাকাউন্ট পাওয়া যায়নি' });
+    await logAction(env, 'Account AID ' + aid + ' saved as ' + b.role);
+  }
+  return json(200, { list: (await db.prepare('SELECT * FROM accounts ORDER BY at DESC LIMIT 2000').all()).results });
+}
+
 async function createOrder(request, env) {
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   if (env.LOGIN_LIMIT && !(await env.LOGIN_LIMIT.limit({ key: 'order:' + ip })).success) return json(429, { error: '১ মিনিট পরে আবার চেষ্টা করুন' });
@@ -717,6 +759,7 @@ async function handleApi(request, env, pathname) {
   try {
     if (request.method === 'POST' && pathname === '/api/order') return await createOrder(request, env);
     if (pathname === '/api/wallet') return await walletApi(request, env);
+    if (request.method === 'POST' && pathname === '/api/me') return await me(request, env);
     if (pathname === '/api/my-orders') return await myOrders(request, env);
     if (request.method === 'POST' && pathname === '/api/coupon') return await checkCoupon(request, env);
 
@@ -732,6 +775,7 @@ async function handleApi(request, env, pathname) {
     if (!pathname.startsWith('/api/admin/')) return json(404, { error: 'Not found' });
     if (!(await isAuthed(request, env))) return json(401, { error: 'লগইন করুন' });
 
+    if (pathname === '/api/admin/users') return await adminUsers(request, env);
     if (pathname === '/api/admin/wallet') return await adminWallet(request, env);
     if (pathname === '/api/admin/stats') {
       const days = new URL(request.url).searchParams.get('days') === '30' ? 30 : 7;

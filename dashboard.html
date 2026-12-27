@@ -53,9 +53,9 @@ body.auth main{max-width:380px}body.auth form.c{padding:24px}body.auth form inpu
 <main id="m"></main><nav id="nav" hidden></nav>
 <script>
 var find=document.getElementById('find');
-var K='veltrix_admin_token',tok='',days=30,q='',tab='',m=document.getElementById('m'),TABS={home:'Dashboard',orders:'Orders',users:'Customers',site:'Customize',coupons:'Coupons',wallet:'Wallet',reports:'Reports',system:'System'};
+var K='veltrix_admin_token',tok='',days=30,q='',tab='',m=document.getElementById('m'),TABS={home:'Dashboard',orders:'Orders',users:'Customers',site:'Customize',coupons:'Coupons',wallet:'Wallet',accounts:'Users and Admin',reports:'Reports',system:'System'};
 try{var o=JSON.parse(localStorage.getItem(K));if(o.e>Date.now())tok=o.t}catch(e){}
-var ICON={wallet:'M3 6h18v14H3zM3 10h18M16 15h2',coupons:'M3 7h18v3a2 2 0 000 4v3H3v-3a2 2 0 000-4zM14 7v10',reports:'M4 20V10M10 20V4M16 20v-7M22 20H2',system:'M12 9a3 3 0 100 6 3 3 0 000-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',home:'M3 11l9-8 9 8M5 10v10h14V10',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',users:'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c1-4 4-6 8-6s7 2 8 6',site:'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M16 4v4M8 10v4M18 16v4'};
+var ICON={accounts:'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 8a3 3 0 0 1 0 6M22 20c0-3-2-4-4-5',wallet:'M3 6h18v14H3zM3 10h18M16 15h2',coupons:'M3 7h18v3a2 2 0 000 4v3H3v-3a2 2 0 000-4zM14 7v10',reports:'M4 20V10M10 20V4M16 20v-7M22 20H2',system:'M12 9a3 3 0 100 6 3 3 0 000-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',home:'M3 11l9-8 9 8M5 10v10h14V10',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',users:'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c1-4 4-6 8-6s7 2 8 6',site:'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M16 4v4M8 10v4M18 16v4'};
 var filter='pending';
 out.onclick=function(){tok='';localStorage.removeItem(K);login()};
 function row(p,a,b){var r=el('div',null,p,'row');el('span',a,r);el('i',b,r)}
@@ -107,6 +107,19 @@ async function show(t){
   try{await V[t]()}catch(e){if(e)el('div','Could not load. Try again.')}
 }
 var V={
+ accounts:async function(){var list=(await api('users')).list;if(tab!=='accounts')return;m.textContent='';var role='all';
+  var q=el('input',null,m,'c');q.placeholder='Search name, email or AID';q.style.width='100%';
+  var seg=el('div',null,m,'bt'),out=el('div',null,m);
+  function draw(){out.textContent='';var t=q.value.trim().toLowerCase().replace(/^aid[\s:-]*/,'');
+   var rows=list.filter(function(x){return(role==='all'||x.role===role)&&(x.name+' '+x.email+' '+x.aid).toLowerCase().indexOf(t)>-1});
+   el('small',rows.length+' account(s)',out);
+   rows.forEach(function(x){var c=el('div',null,out,'c');el('b',(x.name||'No name')+' • AID '+x.aid+' • '+x.role.toUpperCase(),c);el('small',x.email+' | '+(x.provider==='google.com'?'Google login':'Email/Password login')+' | joined '+ago(x.at),c);
+    var d=el('div',null,c,'bt'),a=el('input',null,d);a.value=x.aid;a.maxLength=4;a.inputMode='numeric';a.style.width='80px';
+    var s=el('select',null,d);['user','admin'].forEach(function(r){var o=el('option',r==='admin'?'Admin':'User',s);o.value=r});s.value=x.role;
+    btn('Save',d,async function(){try{list=(await api('users',{uid:x.uid,aid:a.value,role:s.value})).list;alert('Saved');draw()}catch(e){alert(e.message)}},'p')})}
+  [['all','All'],['user','Users'],['admin','Admins']].forEach(function(r){btn(r[1],seg,function(){role=r[0];draw()})});
+  q.oninput=draw;draw()
+ },
  wallet:async function(){var list=(await api('wallet')).list;if(tab!=='wallet')return;m.textContent='';
   if(!list.length)el('div','No add money requests yet.',m,'c');
   list.forEach(function(x){var c=el('div',null,m,'c');el('b','৳'+x.amount+' • '+x.status.toUpperCase(),c);el('small',x.email+' | '+x.method+' | '+x.phone+' | TrxID: '+x.trx+' | '+ago(x.at),c);
