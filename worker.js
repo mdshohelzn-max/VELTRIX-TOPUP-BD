@@ -624,7 +624,7 @@ async function firebaseUser(request) {
     const bytes = (x) => Uint8Array.from(atob(x.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
     const read = (x) => JSON.parse(new TextDecoder().decode(bytes(x)));
     const head = read(h), user = read(p), now = Date.now() / 1000;
-    if (head.alg !== 'RS256' || user.aud !== 'swift-reef-417909' || user.iss !== 'https://securetoken.google.com/swift-reef-417909' || !user.sub || !(user.exp > now)) return null;
+    if (head.alg !== 'RS256' || user.aud !== 'veltrix-topup-bd-1' || user.iss !== 'https://securetoken.google.com/veltrix-topup-bd-1' || !user.sub || !(user.exp > now)) return null;
     const res = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com', { cf: { cacheTtl: 3600 } });
     const jwk = (await res.json()).keys.find((k) => k.kid === head.kid);
     const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
@@ -855,7 +855,7 @@ export default {
     // Firebase Auth helper pages, served from our own domain
     if (pathname.startsWith('/__/')) {
       const u = new URL(request.url);
-      return fetch(new Request('https://swift-reef-417909.firebaseapp.com' + u.pathname + u.search, request));
+      return fetch(new Request('https://veltrix-topup-bd-1.firebaseapp.com' + u.pathname + u.search, request));
     }
     const name = pathname.slice(1);
 
