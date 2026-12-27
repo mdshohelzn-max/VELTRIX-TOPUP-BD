@@ -48,14 +48,21 @@ body.menu nav{transform:none}body.menu:after{content:"";position:fixed;inset:0;b
 body.auth{padding:0;min-height:100vh;background:radial-gradient(circle at 50% 20%,#1d6fe0,transparent 60%),#0b1736}
 body.auth header{background:none;border:0;justify-content:center;flex-direction:column;color:#fff;padding-top:9vh}body.auth header img{display:block;height:64px}body.auth header b{display:block;flex:none;font-size:20px}
 body.auth main{max-width:380px}body.auth form.c{padding:24px}body.auth form input,body.auth form button{width:100%;padding:13px}
+/* super admin theme */
+.qa{display:flex;flex-direction:column;gap:8px}.qa>*{display:flex;flex-direction:column;gap:8px}.qa>b{display:block}.qa button{width:100%}
+body{background:#eef2f9}.act{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.act button{text-align:left;padding:14px 16px;border-radius:14px;background:#fff;border:1px solid #e3e8f4;border-left:4px solid #1557e0;box-shadow:0 8px 24px #0b17360f}
+.act button.warn{border-left-color:#f59e0b;background:#fffbeb}.act b{display:block;font-size:26px;margin-top:4px}
+button{cursor:pointer}button:focus-visible,input:focus-visible{outline:3px solid #60a5fa}
+@media(min-width:900px){.act{grid-template-columns:repeat(4,1fr);grid-column:1/-1}}
 </style></head><body>
 <header><button id="menu" type="button" aria-label="Menu" hidden>☰</button><img src="/main-logo.jpg" alt=""><b id="title">Dashboard</b><input id="find" type="search" placeholder="Search orders..."><button id="bell" type="button" aria-label="Pending orders">🔔<i hidden></i></button><button id="out" type="button">Log out</button></header>
 <main id="m"></main><nav id="nav" hidden></nav>
 <script>
 var find=document.getElementById('find');
-var K='veltrix_admin_token',tok='',days=30,q='',tab='',m=document.getElementById('m'),TABS={home:'Dashboard',orders:'Orders',users:'Customers',site:'Customize',coupons:'Coupons',wallet:'Wallet',accounts:'Users and Admin',reports:'Reports',system:'System'};
+var K='veltrix_admin_token',tok='',days=30,q='',tab='',m=document.getElementById('m'),TABS={home:'Dashboard',orders:'Orders',users:'Customers',site:'Customize',coupons:'Coupons',wallet:'Wallet',accounts:'Users and Admin',code:'Custom Code',editor:'Edit Website',balance:'Users Account BDT',reports:'Reports',system:'System'};
 try{var o=JSON.parse(localStorage.getItem(K));if(o.e>Date.now())tok=o.t}catch(e){}
-var ICON={accounts:'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 8a3 3 0 0 1 0 6M22 20c0-3-2-4-4-5',wallet:'M3 6h18v14H3zM3 10h18M16 15h2',coupons:'M3 7h18v3a2 2 0 000 4v3H3v-3a2 2 0 000-4zM14 7v10',reports:'M4 20V10M10 20V4M16 20v-7M22 20H2',system:'M12 9a3 3 0 100 6 3 3 0 000-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',home:'M3 11l9-8 9 8M5 10v10h14V10',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',users:'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c1-4 4-6 8-6s7 2 8 6',site:'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M16 4v4M8 10v4M18 16v4'};
+var ICON={editor:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',balance:'M3 6h18v12H3zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',code:'M8 7l-5 5 5 5M16 7l5 5-5 5',accounts:'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21c0-4 3-6 7-6s7 2 7 6M17 8a3 3 0 0 1 0 6M22 20c0-3-2-4-4-5',wallet:'M3 6h18v14H3zM3 10h18M16 15h2',coupons:'M3 7h18v3a2 2 0 000 4v3H3v-3a2 2 0 000-4zM14 7v10',reports:'M4 20V10M10 20V4M16 20v-7M22 20H2',system:'M12 9a3 3 0 100 6 3 3 0 000-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',home:'M3 11l9-8 9 8M5 10v10h14V10',orders:'M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6',users:'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21c1-4 4-6 8-6s7 2 8 6',site:'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M16 4v4M8 10v4M18 16v4'};
 var filter='pending';
 out.onclick=function(){tok='';localStorage.removeItem(K);login()};
 function row(p,a,b){var r=el('div',null,p,'row');el('span',a,r);el('i',b,r)}
@@ -107,6 +114,29 @@ async function show(t){
   try{await V[t]()}catch(e){if(e)el('div','Could not load. Try again.')}
 }
 var V={
+ editor:async function(){m.textContent='';var c=el('div',null,m,'c');el('b','Tap-to-edit your website',c);
+  el('small','Open the editor, switch Edit ON, then tap any text or picture to change or hide it. Switch Edit OFF to move to another page.',c);
+  btn('Open website editor',c,function(){location.href='/?edit'},'p')
+ },
+ balance:async function(){var list=(await api('balance')).list;if(tab!=='balance')return;m.textContent='';
+  var q=el('input',null,m,'c');q.placeholder='Search name, email or AID';q.style.width='100%';var out=el('div',null,m);
+  function draw(){out.textContent='';var t=q.value.trim().toLowerCase().replace(/^aid[\s:-]*/,'');
+   var rows=list.filter(function(x){return(x.name+' '+x.email+' '+x.aid).toLowerCase().indexOf(t)>-1});
+   el('small',rows.length+' account(s) • total ৳'+rows.reduce(function(s,x){return s+x.balance},0),out);
+   rows.forEach(function(x){var c=el('div',null,out,'c');el('b','৳'+x.balance+' • '+(x.name||'No name')+' • AID '+x.aid,c);el('small',x.email,c);
+    var d=el('div',null,c,'bt'),a=el('input',null,d);a.type='number';a.min='0';a.placeholder='৳';a.style.width='100px';
+    async function send(mode,n,ask){if(!confirm(ask+' for '+x.email+'?'))return;try{list=(await api('balance',{uid:x.uid,mode:mode,amount:n})).list;draw()}catch(e){alert(e.message)}}
+    function val(){var n=Number(a.value);if(a.value===''||!Number.isInteger(n)||n<0){alert('Enter a whole amount');return null}return n}
+    [['Set','set',1,'p'],['+ Add','add',1,''],['− Cut','add',-1,'']].forEach(function(k){btn(k[0],d,function(){var n=val();if(n!==null)send(k[1],n*k[2],k[0]+' ৳'+n)},k[3])});
+    btn('Delete balance',d,function(){send('set',0,'Delete the whole ৳'+x.balance+' balance')})})}
+  q.oninput=draw;draw()
+ },
+ code:async function(){var d=await api('code');if(tab!=='code')return;m.textContent='';
+  el('div','Paste only code you trust. It runs on your shop and can read customer and admin logins.',m,'c');
+  var box={};[['head','Head code (CSS, meta, analytics)'],['body','Body code (HTML, chat widget, script)']].forEach(function(f){
+   var c=el('div',null,m,'c');el('b',f[1],c);var t=el('textarea',null,c);t.rows=8;t.spellcheck=false;t.style.cssText='width:100%;box-sizing:border-box;font-family:monospace';t.value=d[f[0]];box[f[0]]=t});
+  btn('Save code',m,async function(){try{await api('code',{head:box.head.value,body:box.body.value});alert('Saved. Reload the shop to see it.')}catch(e){alert(e.message)}},'p')
+ },
  accounts:async function(){var list=(await api('users')).list;if(tab!=='accounts')return;m.textContent='';var role='all';
   var q=el('input',null,m,'c');q.placeholder='Search name, email or AID';q.style.width='100%';
   var seg=el('div',null,m,'bt'),out=el('div',null,m);
@@ -127,6 +157,12 @@ var V={
  },
  home:async function(){var both=await Promise.all([api('stats?days='+days),api('orders')]);if(tab!=='home')return;var d=both[0],all=both[1].orders,n=d.orders.count;m.textContent='';
   var pending=all.filter(o=>o.status==='pending').length,dot=bell.querySelector('i');dot.textContent=pending;dot.hidden=!pending;
+  var act=el('div',null,m,'act');
+  function tile(label,value,go,warn){var b=btn('',act,function(){show(go)},warn?'warn':'');el('small',label,b);return el('b',value,b)}
+  tile('Pending orders',pending,'orders',pending>0);
+  var wt=tile('Add money requests','…','wallet'),bt=tile('Customer balance','…','balance'),ut=tile('Accounts','…','accounts');
+  api('wallet').then(function(w){var c=w.list.filter(function(x){return x.status==='pending'}).length;wt.textContent=c;if(c)wt.parentNode.classList.add('warn')}).catch(function(){wt.textContent='—'});
+  api('balance').then(function(r){bt.textContent='৳'+r.list.reduce(function(t,x){return t+x.balance},0);ut.textContent=r.list.length}).catch(function(){bt.textContent=ut.textContent='—'});
   m.insertAdjacentHTML('beforeend','<div class="banner"><div><h1>VELTRIX <span>TOPUP BD</span></h1><p>Your Gaming, Our Priority!</p></div><svg viewBox="0 0 40 34"><path d="M8 0h24l8 11-20 23L0 11z" fill="#38bdf8"/><path d="M0 11h40L20 34z" fill="#1d8fe8"/><path d="M13 11L20 0l7 11-7 23z" fill="#bae6fd"/></svg></div>');
   period();
   var k=el('div',null,m,'kpis'),ended=n.completed+n.cancelled;

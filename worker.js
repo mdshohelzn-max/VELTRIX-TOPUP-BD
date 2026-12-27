@@ -7,6 +7,7 @@ import DASH from './dashboard.html';
 import ORDERS from './orders.html';
 import CHECKOUT from './checkout.html';
 import PAYMENTS from './payment.js';
+import EDITOR from './editor.html';
 import i0 from './add-money.jpg';
 import i1 from './banner-1.jpg';
 import i2 from './banner-2.jpg';
@@ -647,6 +648,67 @@ async function adminUsers(request, env) {
   return json(200, { list: (await db.prepare('SELECT * FROM accounts ORDER BY at DESC LIMIT 2000').all()).results });
 }
 
+// Custom code from the dashboard, added to the shop page only (never to /dashboard)
+async function adminCode(request, env) {
+  if (request.method === 'POST') {
+    const b = await readJson(request, 65536);
+    const head = String(b.head || ''), body = String(b.body || '');
+    if (head.length > 20000 || body.length > 20000) return json(400, { error: 'কোড অনেক বড়' });
+    await env.KV.put('code', JSON.stringify({ head, body }));
+    await logAction(env, 'Custom code saved');
+  }
+  return json(200, (await env.KV.get('code', 'json')) || { head: '', body: '' });
+}
+
+// Admin sets or changes a customer's balance. Each change is a new wallet row, so history stays.
+async function adminBalance(request, env) {
+  await accountsDb(env);
+  const db = await walletDb(env);
+  if (request.method === 'POST') {
+    const b = await readJson(request, 1024), uid = String(b.uid || ''), n = Number(b.amount);
+    if (!['set', 'add'].includes(b.mode) || !Number.isInteger(n) || Math.abs(n) > 1000000 || (b.mode === 'set' && n < 0)) return json(400, { error: 'টাকার পরিমাণ ঠিক নেই' });
+    const acc = await db.prepare('SELECT * FROM accounts WHERE uid = ?1').bind(uid).first();
+    if (!acc) return json(400, { error: 'অ্যাকাউন্ট পাওয়া যায়নি' });
+    const value = b.mode === 'set' ? '?4 - ' + BALANCE : '?4';
+    const guard = b.mode === 'set' ? '?4 != ' + BALANCE : BALANCE + ' + ?4 >= 0 AND ?4 != 0';
+    const done = await db.prepare("INSERT INTO wallet SELECT ?2, ?1, ?3, " + value + ", 'adjust', '', '', 'approved', ?5 WHERE " + guard)
+      .bind(uid, 'adjust:' + crypto.randomUUID(), acc.email, n, Date.now()).run();
+    if (!done.meta.changes && b.mode === 'add') return json(400, { error: 'ব্যালেন্স শূন্যের নিচে যাবে না' });
+    await logAction(env, 'Balance ' + b.mode + ' ৳' + n + ' (AID ' + acc.aid + ')');
+  }
+  const list = await db.prepare("SELECT a.uid, a.aid, a.name, a.email, COALESCE(SUM(w.amount),0) AS balance FROM accounts a LEFT JOIN wallet w ON w.user = a.uid AND w.status = 'approved' GROUP BY a.uid ORDER BY a.at DESC LIMIT 2000").all();
+  return json(200, { list: list.results });
+}
+
+// Changes made with the tap-to-edit editor (/?edit)
+async function adminEdits(request, env) {
+  let list = (await env.KV.get('edits', 'json')) || [];
+  if (request.method === 'POST') {
+    const b = await readJson(request, 4500000), from = String(b.from || '').slice(0, 500);
+    let to = String(b.to || '').slice(0, 1000);
+    if (b.type === 'undo') list.pop();
+    else if (b.type === 'reset') list = [];
+    else if (!['text', 'img', 'hide', 'color'].includes(b.type) || !from) return json(400, { error: 'ভুল অনুরোধ' });
+    else {
+      if (b.type === 'img') {
+        const m = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.dataUrl || ''));
+        const buf = m && fromB64(m[2]);
+        if (!buf || !detectImage(buf) || buf.length > MAX_UPLOAD_BYTES) return json(400, { error: '৩MB এর কম PNG, JPG বা WEBP ছবি দিন' });
+        const id = String(Date.now());
+        await env.KV.put('edit-img:' + id, buf, { metadata: { type: 'image/' + m[1] } });
+        to = '/edit-img/' + id;
+      }
+      if (b.type === 'color' && !/^#[0-9a-f]{6}$/i.test(to)) return json(400, { error: 'রঙ ঠিক নেই' });
+      list = list.filter((e) => !(e.type === b.type && e.from === from));
+      if (list.length >= 300) return json(400, { error: 'অনেক বেশি পরিবর্তন হয়ে গেছে' });
+      list.push({ type: b.type, from, to });
+    }
+    await env.KV.put('edits', JSON.stringify(list));
+    await logAction(env, 'Site editor: ' + b.type);
+  }
+  return json(200, { list });
+}
+
 async function createOrder(request, env) {
   const ip = request.headers.get('cf-connecting-ip') || 'unknown';
   if (env.LOGIN_LIMIT && !(await env.LOGIN_LIMIT.limit({ key: 'order:' + ip })).success) return json(429, { error: '১ মিনিট পরে আবার চেষ্টা করুন' });
@@ -775,6 +837,9 @@ async function handleApi(request, env, pathname) {
     if (!pathname.startsWith('/api/admin/')) return json(404, { error: 'Not found' });
     if (!(await isAuthed(request, env))) return json(401, { error: 'লগইন করুন' });
 
+    if (pathname === '/api/admin/balance') return await adminBalance(request, env);
+    if (pathname === '/api/admin/edits') return await adminEdits(request, env);
+    if (pathname === '/api/admin/code') return await adminCode(request, env);
     if (pathname === '/api/admin/users') return await adminUsers(request, env);
     if (pathname === '/api/admin/wallet') return await adminWallet(request, env);
     if (pathname === '/api/admin/stats') {
@@ -991,6 +1056,10 @@ export default {
       const u = new URL(request.url);
       return fetch(new Request('https://veltrix-topup-bd-1.firebaseapp.com' + u.pathname + u.search, request));
     }
+    if (pathname.startsWith('/edit-img/')) {
+      const img = await env.KV.getWithMetadata('edit-img:' + pathname.slice(10), 'arrayBuffer');
+      return img.value ? new Response(img.value, { headers: { 'Content-Type': img.metadata.type, 'Cache-Control': 'public, max-age=31536000' } }) : new Response('Not found', { status: 404 });
+    }
     const name = pathname.slice(1);
 
     if (Object.hasOwn(ASSETS, name)) return image(ASSETS[name], name, 'public, max-age=3600');
@@ -1031,6 +1100,14 @@ export default {
     const pay = await getPay(env);
     if (gatewayOn(env)) pay.gateway = 1;
     if (Object.values(pay).some(Boolean)) page = page.replace(/<\/body>(?![\s\S]*<\/body>)/, () => '<script>window.__PAY=' + JSON.stringify(pay) + ';window.__METHODS=' + JSON.stringify(PAYMENTS) + '</script>' + CHECKOUT + '</body>');
+    if (!new URL(request.url).searchParams.has('nocode')) {
+      const edits = JSON.stringify((await env.KV.get('edits', 'json')) || []).replace(/</g, '\\u003c');
+      page = page.replace(/<\/body>(?![\s\S]*<\/body>)/, () => '<script>window.__EDITS=' + edits + '</script>' + EDITOR + '</body>');
+    }
+    // open the shop with ?nocode to skip custom code if a snippet breaks the page
+    const code = !new URL(request.url).searchParams.has('nocode') && (await env.KV.get('code', 'json'));
+    if (code && code.head) page = page.replace('</head>', () => code.head + '</head>');
+    if (code && code.body) page = page.replace(/<\/body>(?![\s\S]*<\/body>)/, () => code.body + '</body>');
     return new Response(page, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' } });
   }
 };
